@@ -14,6 +14,7 @@
  * unevaluated.
  */
 import { describe, expect, it } from 'vitest'
+import { MODULE_PROXIES } from '../../src/module-proxies.ts'
 import { createNodeBuiltins, REPLACED_PREFIXES } from '../../src/node/builtins.ts'
 import { WorkerModuleLoader, type WorkerRequire } from '../../src/module-system/module-loader.ts'
 import { MemoryVfs } from '../../src/storage/memory.ts'
@@ -41,6 +42,24 @@ describe('the replacement table', () => {
   it('keys every builtin with and without the node: prefix', () => {
     const table = createNodeBuiltins()
     expect(Object.keys(table)).toEqual(expect.arrayContaining(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']))
+  })
+
+  it('maps assert through one worker implementation in both resolver tables', () => {
+    const table = createNodeBuiltins()
+    const proxy = './node/builtin_modules/implemented/assert.ts'
+
+    expect(table['assert']).toBe(table['node:assert'])
+    expect(MODULE_PROXIES['assert']).toBe(proxy)
+    expect(MODULE_PROXIES['node:assert']).toBe(proxy)
+  })
+
+  it('maps the v8 snapshot query through one worker implementation', () => {
+    const table = createNodeBuiltins()
+    const proxy = './node/builtin_modules/implemented/v8.ts'
+
+    expect(table['v8']).toBe(table['node:v8'])
+    expect(MODULE_PROXIES['v8']).toBe(proxy)
+    expect(MODULE_PROXIES['node:v8']).toBe(proxy)
   })
 
   it('leaves process out, because the host installs that global itself', () => {
@@ -87,6 +106,42 @@ describe('module identity through the loader', () => {
     expect(require('events')).toBe(require('node:events'))
     expect(require('fs')).toBe(require('node:fs'))
     expect(require('tty')).toBe(require('node:tty'))
+    expect(require('assert')).toBe(require('node:assert'))
+    expect(require('v8')).toBe(require('node:v8'))
+  })
+
+  it('exposes assert.ok to default and named imports', () => {
+    const assert = loaderRequire()('node:assert') as {
+      ok(value: unknown, message?: string): void
+      default: { ok(value: unknown, message?: string): void }
+    }
+
+    const namedOk = (value: unknown, message?: string): void => {
+      assert.ok(value, message)
+    }
+    const defaultOk = (value: unknown, message?: string): void => {
+      assert.default.ok(value, message)
+    }
+
+    expect(() => { defaultOk('truthy') }).not.toThrow()
+    expect(() => { namedOk(false, 'expected assertion failure') }).toThrow('expected assertion failure')
+  })
+
+  it('reports that Workers are not building a v8 startup snapshot', () => {
+    const v8 = loaderRequire()('node:v8') as {
+      startupSnapshot: { isBuildingSnapshot(): boolean }
+      default: { startupSnapshot: { isBuildingSnapshot(): boolean } }
+    }
+
+    expect(v8.default.startupSnapshot).toBe(v8.startupSnapshot)
+    expect(v8.startupSnapshot.isBuildingSnapshot()).toBe(false)
+  })
+
+  it('identifies the v8 snapshot query as a builtin', () => {
+    const nodeModule = loaderRequire()('node:module') as { isBuiltin(specifier: string): boolean }
+
+    expect(nodeModule.isBuiltin('v8')).toBe(true)
+    expect(nodeModule.isBuiltin('node:v8')).toBe(true)
   })
 
   it('reports that worker file descriptors are not terminals', () => {
