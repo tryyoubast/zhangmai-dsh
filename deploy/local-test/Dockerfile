@@ -5,6 +5,6 @@ WORKDIR /workspace
 COPY . .
 RUN --mount=type=cache,id=dsh-local-test-pnpm,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --store-dir=/pnpm/store --fetch-retries=5 --fetch-timeout=180000 \
-    && pnpm run build:lib:host
+    && CI=true pnpm run build:lib:host
 ENV NODE_ENV=production
 CMD ["node", "apps/cli/lib/bin.js", "--profile", "novel-api"]
