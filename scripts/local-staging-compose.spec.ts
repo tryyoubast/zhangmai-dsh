@@ -19,6 +19,17 @@ describe('isolated local staging services', () => {
     }
   })
 
+  it('sets CI only for the frozen dependency install before building the staging image', () => {
+    const dockerfile = readFileSync(resolve(import.meta.dirname, '../deploy/local-test/Dockerfile'), 'utf8')
+    const dockerCommands = dockerfile.replace(/\s*\\\r?\n\s*/gu, ' ')
+    expect(dockerCommands).toContain([
+      'RUN --mount=type=cache,id=dsh-local-test-pnpm,target=/pnpm/store,sharing=locked',
+      'CI=true pnpm install --frozen-lockfile --store-dir=/pnpm/store --fetch-retries=5 --fetch-timeout=180000',
+      '&& pnpm run build:lib:host',
+    ].join(' '))
+    expect(dockerfile.match(/\bCI=true\b/gu)).toHaveLength(1)
+  })
+
   it('publishes only loopback HTTPS and the test mailbox UI', () => {
     expect(compose.name).toBe('dsh-local-test')
     expect(record(services.caddy).ports).toEqual(['127.0.0.1:8443:443'])
