@@ -42,6 +42,8 @@ The business endpoint is `https://localhost:8443`; Mailpit is `http://127.0.0.1:
 
 The mock flow explicitly selects the internal model regardless of inherited provider settings. It verifies fourteen draft target types, workspace isolation, archived workspace recovery, human review, publication and rollback, idempotency, rejected model output, partial materialization, pending-message recovery, interrupted-task failure, and Redis notification recovery. It also runs the independent restricted PostgreSQL suites and interrupted-bootstrap recovery in a separate disposable container. The upgrade tool creates a uniquely named disposable database at 0019, checks forward migration and provenance collisions with restricted credentials, and retains its rows and audits; only its initial bootstrap uses the administrator. Individual PASS lines and `.local/evidence/mock-acceptance.json` report actual progress; a failed command is not a completed acceptance run.
 
+The `staging:test` command also runs an official-client refresh-token replay over HTTPS against its built API. A test-only trigger pauses the first rotation while the coordinator observes the second request waiting for that exact family's advisory lock. Acceptance requires one successful rotation, replay rejection with HTTP 401, rejection of the replacement credential, zero unrevoked family rows, zero active tokens, and the expected replay-audit counts. Evidence contains aggregate counts, never credentials or token hashes. The coordinator removes its temporary trigger and function on success or failure; acceptance checks that its exact random name has no remaining objects. Lock waits and requests have deadlines, and coordination or cleanup failure fails acceptance. [The refresh-family decision](../../.agents/notes/implemented/bug-fix/2026-11-09-refresh-family-transaction-locks.md) explains the serialization guarantee.
+
 Run only the restricted PostgreSQL suites with:
 
 ```sh
@@ -107,12 +109,12 @@ Reports are written independently of the historical attempts. Use the ledger for
 pnpm run staging:down
 ```
 
-Shutdown removes this project's containers and network while retaining named volumes, credentials, profiles, and evidence. Starting again checks migration history and reuses the stored application data. Destruction is a separate explicit operation, `pnpm run staging:reset -- --confirm=dsh-local-test`, which removes only the project's volumes; it is not part of acceptance or ordinary shutdown.
+Shutdown removes the selected project's containers and network while retaining named volumes, credentials, profiles, and evidence. Starting again checks migration history and reuses the stored application data. Destruction is a separate explicit operation, `pnpm run staging:reset -- --confirm=dsh-local-test` for the default project. The confirmation must match the selected project: with `DSH_LOCAL_COMPOSE_PROJECT=dsh-p0-check`, use `--confirm=dsh-p0-check`. Reset removes only that project's volumes; it is not part of acceptance or ordinary shutdown.
 
 <a id="isolation-and-ownership"></a>
 ## Isolation and ownership
 
-Only HTTPS and the mailbox UI publish loopback ports. PostgreSQL, Redis, SMTP, the fixed model, and the worker stay on the Compose network. The project name is `dsh-local-test`; its volumes contain no imported local business data.
+Only HTTPS and the mailbox UI publish loopback ports. PostgreSQL, Redis, SMTP, the fixed model, and the worker stay on the Compose network. `DSH_LOCAL_COMPOSE_PROJECT` selects the project, defaulting to `dsh-local-test`; the local P0 check uses `dsh-p0-check`. Keep the same selection across startup, acceptance, restart, and shutdown. These test projects' volumes contain no imported local business data.
 
 The one-shot provisioner uses the temporary administrator for migration 0001 and ownership bootstrap, then uses the restricted migrator for later migrations. API pools separately assume auth, app, and service roles; the worker pool assumes only the worker role. Runtime profiles receive neither administrator nor migrator secrets. The inspection tool has its own migrator secret and opens read-only transactions; worker denial probes use only the worker's credential and roll back every attempted write.
 

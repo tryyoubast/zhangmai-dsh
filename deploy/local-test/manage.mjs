@@ -12,6 +12,8 @@ const docker = process.platform === 'win32' && existsSync('C:/Program Files/Dock
   ? 'C:/Program Files/Docker/Docker/resources/bin/docker.exe' : 'docker'
 const args = process.argv.slice(2)
 const operation = args[0]
+const composeProject = process.env.DSH_LOCAL_COMPOSE_PROJECT ?? 'dsh-local-test'
+const confirmReset = `--confirm=${composeProject}`
 const stateOption = args.indexOf('--state-dir')
 const state = resolve(stateOption === -1 ? join(directory, '.local') : args[stateOption + 1] ?? '')
 
@@ -83,7 +85,7 @@ function execute(command, arguments_, capture = false) {
   })
 }
 
-const compose = (...arguments_) => execute(docker, ['compose', '--project-name', 'dsh-local-test', '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), ...arguments_])
+const compose = (...arguments_) => execute(docker, ['compose', '--project-name', composeProject, '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), ...arguments_])
 
 async function preflight() {
   try {
@@ -103,7 +105,7 @@ async function main() {
       index++
       continue
     }
-    if (flag === '--confirm=dsh-local-test' && operation === 'reset') continue
+    if (flag === confirmReset && operation === 'reset') continue
     if (flag === '--resume' || flag === '--supplement') {
       if (operation !== 'test:real') throw new Error(`${flag} is only supported for test:real`)
       if (flags.indexOf(flag) !== index) throw new Error(`${flag} may only be supplied once`)
@@ -112,8 +114,8 @@ async function main() {
     throw new Error('Unrecognized local staging option')
   }
   if (operation === 'init') return initialize()
-  if (operation === 'reset' && !args.includes('--confirm=dsh-local-test')) {
-    throw new Error('Reset destroys only dsh-local-test volumes. Repeat with --confirm=dsh-local-test to authorize it.')
+  if (operation === 'reset' && !args.includes(confirmReset)) {
+    throw new Error(`Reset destroys only ${composeProject} volumes. Repeat with ${confirmReset} to authorize it.`)
   }
   if (!['up', 'down', 'reset', 'test', 'test:real', 'postgres', 'restart', 'check:provider'].includes(operation)) {
     throw new Error('Expected init, up, test, test:real, check:provider, postgres, restart, down, or reset --confirm=dsh-local-test')
@@ -156,7 +158,7 @@ async function manageServices() {
     await compose('up', '--detach', '--wait', 'api', 'caddy')
     await compose('up', '--detach', '--wait', 'worker')
     await compose('cp', 'caddy:/data/caddy/pki/authorities/local/root.crt', join(state, 'local-ca.crt'))
-    const images = await execute(docker, ['compose', '--project-name', 'dsh-local-test', '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), 'images', '--format', 'json'], true)
+    const images = await execute(docker, ['compose', '--project-name', composeProject, '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), 'images', '--format', 'json'], true)
     await writeFile(join(state, 'evidence', 'images.json'), images)
     console.log('Local staging: https://localhost:8443; Mailpit: http://127.0.0.1:8025')
     return

@@ -1,6 +1,6 @@
 /** Exercise the deployed profiles through HTTPS; database inspection only supplements HTTP assertions. */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
@@ -8,6 +8,7 @@ import { resolve, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { StagingHttpClient } from './http-client.ts'
+import { createRefreshRaceBarrier, verifyRefreshReplayAfterRace, type RefreshFamilyCounts } from './refresh-race.ts'
 import { interruptWorkerAfter, restoreFixedModelWorker, stagingProviderEnvironment } from './acceptance-worker.ts'
 import { RealBudgetError, withAcceptanceLock, withRealBudget, type RealBudgetLease } from './real-budget.ts'
 import { executeRemainingRealFlow, REAL_CONTINUATION_INSTRUCTION, ResumeFlowError, type ResumeSnapshot } from './real-resume.ts'
@@ -26,7 +27,10 @@ const origin = 'https://localhost:8443'
 const root = resolve(directory, '../..')
 const docker = process.platform === 'win32' && existsSync('C:/Program Files/Docker/Docker/resources/bin/docker.exe')
   ? 'C:/Program Files/Docker/Docker/resources/bin/docker.exe' : 'docker'
+const composeProject = process.env.DSH_LOCAL_COMPOSE_PROJECT ?? 'dsh-local-test'
 const evidence: Array<{ scenario: string; status: 'passed' | 'failed' }> = []
+let refreshReplay: { firstBlocked: boolean; secondBlocked: boolean; statuses: number[]; replayStatuses: number[];
+  counts?: RefreshFamilyCounts; cleanup?: { triggerCount: number; functionCount: number } } | undefined
 const supplementalState = 'E:/Codex/staging-acceptance/local-state'
 const historicalBudgetHash = '80ef714534c47620049485e60d892ec472c730e5a8ffdfb3d7b40641f666f8b1'
 const supplementalModel = 'deepseek-flash'
@@ -41,11 +45,29 @@ function text(value: unknown): string {
   return value
 }
 
+function invalidRefreshError(body: unknown): boolean {
+  return body !== null && typeof body === 'object' && !Array.isArray(body)
+    && (body as Record<string, unknown>).error === 'invalid_refresh_token'
+}
+
 async function compose(args: string[], environment: NodeJS.ProcessEnv = {}): Promise<string> {
-  const result = await execute(docker, ['compose', '--project-name', 'dsh-local-test', '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), ...args], {
+  const result = await execute(docker, ['compose', '--project-name', composeProject, '--env-file', join(directory, 'images.lock.env'), '--file', join(directory, 'compose.yml'), ...args], {
     cwd: root, env: { ...stagingProviderEnvironment(process.env, environment), DSH_LOCAL_STATE: state }, maxBuffer: 4_194_304, windowsHide: true,
   })
   return result.stdout
+}
+
+async function startRefreshRaceBarrier(userId: string, sessionId: string) {
+  const containerName = `dsh-refresh-race-${randomUUID()}`
+  const child = spawn(docker, ['compose', '--project-name', composeProject, '--env-file', join(directory, 'images.lock.env'),
+    '--file', join(directory, 'compose.yml'), 'run', '--name', containerName, '--rm', '--interactive', '--no-TTY', '--no-deps', '--entrypoint', 'node',
+    'inspection', 'deploy/local-test/refresh-race-barrier.mjs', userId, sessionId], {
+    cwd: root, env: { ...stagingProviderEnvironment(process.env), DSH_LOCAL_STATE: state },
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+  })
+  return createRefreshRaceBarrier(child, { stop: async () => {
+    await execute(docker, ['stop', '--time', '5', containerName], { timeout: 8_000, windowsHide: true })
+  } })
 }
 
 async function scenario<T>(name: string, callback: () => Promise<T>): Promise<T> {
@@ -386,6 +408,68 @@ async function mockFlow(ca: string) {
     await api(human.client, '/api/auth/logout', 204, {})
     await api(human.client, '/api/auth/me', 401)
   })
+  await scenario('concurrent official-client refresh replay revokes one family and writes one audit', async () => {
+    refreshReplay = { firstBlocked: false, secondBlocked: false, statuses: [], replayStatuses: [] }
+    const fresh = await account(ca)
+    const official = new StagingHttpClient(origin, ca)
+    const login = await api(official, '/api/auth/login', 200, {
+      email: fresh.email, password: fresh.password, clientType: 'official-client',
+    })
+    const accessToken = text(login.accessToken)
+    const identity = await api(official, '/api/auth/me', 200, undefined, { authorization: `Bearer ${accessToken}` })
+    const userId = text(identity.userId)
+    const sessionId = text(identity.sessionId)
+    const original = text(login.refreshToken)
+    const clients = [new StagingHttpClient(origin, ca), new StagingHttpClient(origin, ca)]
+    const barrier = await startRefreshRaceBarrier(userId, sessionId)
+    const requests: Array<Promise<{ response?: Awaited<ReturnType<StagingHttpClient['request']>>; error?: unknown }>> = []
+    let racing: Awaited<ReturnType<StagingHttpClient['request']>>[] = []
+    try {
+      requests.push(clients[0]!.request('/api/auth/refresh', { method: 'POST', body: { refreshToken: original } })
+        .then(response => ({ response }), error => ({ error })))
+      await barrier.waitForFirstRequest()
+      refreshReplay.firstBlocked = true
+      requests.push(clients[1]!.request('/api/auth/refresh', { method: 'POST', body: { refreshToken: original } })
+        .then(response => ({ response }), error => ({ error })))
+      await barrier.waitForSecondRequest()
+      refreshReplay.secondBlocked = true
+      await barrier.release()
+      const settled = await Promise.all(requests)
+      const failed = settled.find(outcome => outcome.error !== undefined)
+      if (failed !== undefined) {
+        const error = failed.error
+        console.error(`refresh race transport: name=${error instanceof Error ? error.name : 'Error'} code=${error instanceof Error && 'code' in error ? String(error.code) : 'unavailable'}`)
+        throw new Error('Refresh race HTTPS request failed')
+      }
+      racing = settled.map(outcome => outcome.response!).sort((left, right) => left.status - right.status)
+    } finally {
+      try { await barrier.dispose() } finally { await Promise.all(requests) }
+      const cleanup = await inspect(['refresh-race-cleanup', barrier.name])
+      assert.deepEqual(cleanup, { triggerCount: 0, functionCount: 0 })
+      refreshReplay.cleanup = { triggerCount: 0, functionCount: 0 }
+    }
+    const statuses = racing.map(response => response.status).sort((left, right) => left - right)
+    refreshReplay.statuses = statuses
+    if (statuses[0] !== 200 || statuses[1] !== 401) {
+      console.error(`refresh race: statusCount=${statuses.length} status0=${statuses[0] ?? -1} status1=${statuses[1] ?? -1}`)
+    }
+    assert.deepEqual(statuses, [200, 401])
+    const winner = record(racing.find(response => response.status === 200)?.body)
+    const loser = racing.find(response => response.status === 401)
+    assert(loser)
+    const loserErrorMatches = invalidRefreshError(loser.body)
+    if (!loserErrorMatches) console.error(`refresh race loser: status=${loser.status} invalidError=${Number(loserErrorMatches)}`)
+    assert(loserErrorMatches, 'Losing refresh request must report invalid_refresh_token')
+    const replacement = text(winner.refreshToken)
+    const result = await verifyRefreshReplayAfterRace(
+      () => inspect(['refresh-family', userId, sessionId]),
+      which => new StagingHttpClient(origin, ca).request('/api/auth/refresh', {
+        method: 'POST', body: { refreshToken: which === 'replacement' ? replacement : original },
+      }),
+    )
+    refreshReplay.counts = result.counts
+    refreshReplay.replayStatuses = result.replayStatuses
+  })
   await scenario('Redis login rate limiting', async () => {
     const email = `limited-${randomUUID()}@test.invalid`
     for (let index = 0; index < 10; index++) await api(human.client, '/api/auth/login', 401, { email, password: 'Wrong-password-123!' })
@@ -651,7 +735,7 @@ async function main() {
     await withAcceptanceLock(state, async () => {
       let images: Awaited<ReturnType<typeof imageEvidence>> | undefined
       try { await restoreFixedModelWorker(compose); images = await imageEvidence(); await mockFlow(ca) } finally {
-        await writeFile(join(state, 'evidence/mock-acceptance.json'), JSON.stringify({ mode: 'mock', recordedAt: new Date().toISOString(), images, scenarios: evidence }, null, 2) + '\n')
+        await writeFile(join(state, 'evidence/mock-acceptance.json'), JSON.stringify({ mode: 'mock', recordedAt: new Date().toISOString(), images, refreshReplay, scenarios: evidence }, null, 2) + '\n')
       }
     })
   }

@@ -19,6 +19,16 @@ describe('isolated local staging services', () => {
     }
   })
 
+  it('allows isolated staging data volumes without changing the default project', () => {
+    for (const file of ['manage.mjs', 'acceptance.ts']) {
+      const source = readFileSync(resolve(import.meta.dirname, `../deploy/local-test/${file}`), 'utf8')
+      expect(source).toContain("process.env.DSH_LOCAL_COMPOSE_PROJECT ?? 'dsh-local-test'")
+    }
+    const manager = readFileSync(resolve(import.meta.dirname, '../deploy/local-test/manage.mjs'), 'utf8')
+    expect(manager).toContain('const confirmReset = `--confirm=${composeProject}`')
+    expect(manager).toContain('args.includes(confirmReset)')
+  })
+
   it('sets CI for the frozen install and host build without persisting it in the staging image', () => {
     const dockerfile = readFileSync(resolve(import.meta.dirname, '../deploy/local-test/Dockerfile'), 'utf8')
     const dockerCommands = dockerfile.replace(/\s*\\\r?\n\s*/gu, ' ')

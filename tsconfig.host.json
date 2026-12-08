@@ -9,6 +9,7 @@
   },
   "include": [
     "deploy/local-test/acceptance.ts",
+    "deploy/local-test/refresh-race.ts",
     "deploy/local-test/real-budget.ts",
     "deploy/local-test/real-resume.ts",
     "deploy/local-test/real-supplement.ts",

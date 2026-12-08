@@ -42,6 +42,8 @@ pnpm run staging:test
 
 模拟流程显式选择内部模型，不受继承的供应商设置影响。它验证十四种草稿目标类型、workspace 隔离、归档工作区恢复、人工审核、发布与回滚、幂等、非法模型输出、部分物化、待处理消息恢复、任务中断失败和 Redis 通知恢复，也运行独立的受限 PostgreSQL 测试，并在独立、可丢弃的容器中验证准备中断恢复。升级工具创建唯一名称、停留在 0019 的隔离测试库，使用受限凭据检查前向迁移及来源冲突，并保留数据与审计；只有初始准备使用管理员。逐项 PASS 输出及 `.local/evidence/mock-acceptance.json` 记录实际进度；命令失败不表示验收完成。
 
+`staging:test` 还会通过构建后的 API，以 HTTPS 运行 official-client refresh token 重放。仅用于测试的触发器暂停首次轮换，协调器确认第二个请求正在等待该 family 对应的 advisory lock。验收要求一次轮换成功、重放返回 HTTP 401、replacement 凭证被拒绝、family 中未撤销行数和活跃 token 数均为零，以及重放审计计数符合预期。证据只含汇总计数，不含凭证或 token hash。协调器在成功或失败时均移除临时触发器与函数；验收按其精确随机名称确认对象没有残留。锁等待与请求均有时限，协调或清理失败均导致验收失败。[Refresh family 决策](../../.agents/notes/implemented/bug-fix/2026-11-09-refresh-family-transaction-locks.zh.md)解释串行化保证。
+
 仅运行受限 PostgreSQL 测试时使用：
 
 ```sh
@@ -107,12 +109,12 @@ pnpm run staging:test:real -- --supplement --resume --state-dir E:/Codex/staging
 pnpm run staging:down
 ```
 
-关闭移除本项目容器与网络，保留命名卷、凭据、profile 和证据。再次启动检查迁移历史并复用已有应用数据。销毁需要独立的显式操作 `pnpm run staging:reset -- --confirm=dsh-local-test`，仅删除项目的数据卷；它不属于验收或普通关闭流程。
+关闭移除所选项目的容器与网络，保留命名卷、凭据、profile 和证据。再次启动检查迁移历史并复用已有应用数据。销毁需要独立的显式操作；默认项目使用 `pnpm run staging:reset -- --confirm=dsh-local-test`。确认参数必须匹配所选项目：设置 `DSH_LOCAL_COMPOSE_PROJECT=dsh-p0-check` 时，使用 `--confirm=dsh-p0-check`。重置仅删除该项目的数据卷，不属于验收或普通关闭流程。
 
 <a id="isolation-and-ownership"></a>
 ## 隔离与责任归属
 
-只有 HTTPS 和邮箱管理 UI 发布回环端口。PostgreSQL、Redis、SMTP、固定模型与 worker 均留在 Compose 网络内。项目名称为 `dsh-local-test`，其数据卷不导入现有本地业务数据。
+只有 HTTPS 和邮箱管理 UI 发布回环端口。PostgreSQL、Redis、SMTP、固定模型与 worker 均留在 Compose 网络内。`DSH_LOCAL_COMPOSE_PROJECT` 选择项目，默认值为 `dsh-local-test`；本机 P0 检查使用 `dsh-p0-check`。启动、验收、重启与关闭时应保持同一选择。这些测试项目的数据卷不导入现有本地业务数据。
 
 一次性准备容器只用临时管理员执行迁移 0001 和 ownership bootstrap，后续迁移使用受限迁移器。API 连接池分别使用 auth、app、service 角色；worker 连接池仅使用 worker 角色。运行 profile 不接收管理员或迁移凭据。核对工具单独持有迁移凭据，开启只读事务；worker 拒绝探针仅使用 worker 凭据，并回滚每次写入尝试。
 

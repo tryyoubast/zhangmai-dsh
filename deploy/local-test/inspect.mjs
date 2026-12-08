@@ -36,6 +36,34 @@ async function inspect() {
       (SELECT count(*)::integer FROM app.workspaces WHERE owner_user_id=$1) AS "ownedWorkspaces"`, [userId])
     return result.rows[0]
   }
+  if (args[0] === 'refresh-family') {
+    const userId = uuid(args[1])
+    const sessionId = uuid(args[2])
+    const result = await client.query(`WITH located_tokens AS (
+      SELECT family_id, used_at, revoked_at, expires_at
+      FROM auth.refresh_tokens WHERE user_id=$1 AND session_id=$2
+    )
+    SELECT
+      (SELECT count(DISTINCT family_id)::integer FROM located_tokens) AS families,
+      (SELECT count(*)::integer FROM located_tokens) AS tokens,
+      (SELECT count(*) FILTER (WHERE revoked_at IS NULL)::integer FROM located_tokens) AS "unrevokedTokens",
+      (SELECT count(*) FILTER (WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now())::integer
+        FROM located_tokens) AS "activeTokens",
+      (SELECT count(*)::integer FROM security.audit_events
+        WHERE action='auth.refresh_token_reuse_detected' AND target_type='refresh_token_family'
+          AND target_id IN (SELECT family_id::text FROM located_tokens)) AS "replayAudits"`, [userId, sessionId])
+    return result.rows[0]
+  }
+  if (args[0] === 'refresh-race-cleanup') {
+    const name = args[1]
+    if (!/^p0_refresh_race_[0-9a-f]{24}$/u.test(name ?? '')) throw new Error('Inspection requires a refresh race coordinator name')
+    const result = await client.query(`SELECT
+      (SELECT count(*)::integer FROM pg_trigger
+        WHERE tgrelid='auth.refresh_tokens'::regclass AND tgname=$1) AS "triggerCount",
+      (SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='auth' AND p.proname=$1) AS "functionCount"`, [name])
+    return result.rows[0]
+  }
   if (args[0] === 'target') {
     const type = args[3]
     if (!['characters', 'locations'].includes(type)) throw new Error('Only the two publication fixtures have a target projection')
