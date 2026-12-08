@@ -31,3 +31,5 @@ Status: implemented
 同一 family 的刷新写入跨进程串行执行。密码重置等待正在执行的刷新事务，刷新事务也等待正在执行的重置。事务提交或回滚时释放 advisory lock，无需 session 级锁或持久化结构变更。所有 refresh family 写入者都必须保持该加锁顺序。
 
 [PostgreSQL 测试](../../../../packages/identity/user-auth/tests-postgres)使用独立的受限连接和可观察的数据库锁等待，验证两种竞争顺序。其必需 CI 检查拒绝缺失的测试配置。Access Token 生命周期及其他 session 保持既有语义。
+
+[构建后的 API HTTPS 验收](../../../../deploy/local-test/README.zh.md#start-and-verify)先观察同一 family 锁上的等待，再释放暂停的轮换。确定性的请求重叠能够区分串行化重放处理与碰巧依次完成的请求。汇总检查通过未撤销行数和活跃 token 数均为零，确认 family 确实被撤销；仅过期或已使用不能满足撤销断言。临时协调器对象使用随机名称，等待有时限，且在成功或失败时均清理。按精确名称检查系统目录可以发现残留，不依赖其他并发 fixture（测试前置数据）。验收证据不含凭证或 token hash。

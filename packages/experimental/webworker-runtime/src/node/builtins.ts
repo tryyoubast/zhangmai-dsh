@@ -22,6 +22,7 @@
  * that shim, on the path that first needs it.
  */
 import * as nodeAsyncHooks from './builtin_modules/implemented/async_hooks.ts'
+import * as nodeAssert from './builtin_modules/implemented/assert.ts'
 import * as nodeBuffer from './builtin_modules/implemented/buffer.ts'
 import * as nodeCrypto from './builtin_modules/implemented/crypto.ts'
 import * as nodeDnsPromises from './builtin_modules/mock/dns/promises.ts'
@@ -39,6 +40,7 @@ import * as nodeTty from './builtin_modules/implemented/tty.ts'
 import * as nodeUrl from './builtin_modules/implemented/url.ts'
 import * as nodeUtil from './builtin_modules/implemented/util.ts'
 import * as nodeUtilTypes from './builtin_modules/implemented/util/types.ts'
+import * as nodeV8 from './builtin_modules/implemented/v8.ts'
 import * as nodeZlib from './builtin_modules/implemented/zlib.ts'
 import * as nodeChildProcess from './builtin_modules/implemented/child_process.ts'
 import * as nodeNet from './builtin_modules/mock/net.ts'
@@ -58,6 +60,7 @@ import type { StaticModuleFactory } from '../module-system/module-loader.ts'
 /** Builtin modules, keyed with and without the `node:` prefix. */
 const BUILTINS: Record<string, StaticModuleFactory> = {
   async_hooks: () => nodeAsyncHooks,
+  assert: () => nodeAssert,
   buffer: () => nodeBuffer,
   child_process: () => nodeChildProcess,
   crypto: () => nodeCrypto,
@@ -79,6 +82,7 @@ const BUILTINS: Record<string, StaticModuleFactory> = {
   url: () => nodeUrl,
   util: () => nodeUtil,
   'util/types': () => nodeUtilTypes,
+  v8: () => nodeV8,
   vm: () => nodeVm,
   worker_threads: () => nodeWorkerThreads,
   zlib: () => nodeZlib,

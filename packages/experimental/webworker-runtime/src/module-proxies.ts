@@ -22,6 +22,10 @@
  */
 export const MODULE_PROXIES: Record<string, string> = {
   // VFS-backed real implementations.
+  'node:assert': './node/builtin_modules/implemented/assert.ts',
+  'assert': './node/builtin_modules/implemented/assert.ts',
+  'node:v8': './node/builtin_modules/implemented/v8.ts',
+  'v8': './node/builtin_modules/implemented/v8.ts',
   'node:fs': './node/builtin_modules/implemented/fs.ts',
   'fs': './node/builtin_modules/implemented/fs.ts',
   'node:fs/promises': './node/builtin_modules/implemented/fs/promises.ts',
